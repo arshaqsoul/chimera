@@ -18,7 +18,17 @@ export function ProfileSwitcher() {
   const [current, setCurrent] = useState("");
 
   useEffect(() => {
-    if (IS_STATIC) return;
+    if (IS_STATIC) {
+      // Static snapshot: profiles.json lists every exported profile; each one lives under /<slug>/.
+      fetch("/export/profiles.json")
+        .then((r) => (r.ok ? r.json() : Promise.reject(r.status)))
+        .then((data: { default: string; profiles: ProfileInfo[] }) => {
+          setProfiles(data.profiles);
+          setCurrent(process.env.NEXT_PUBLIC_CHIMERA_PROFILE || data.default);
+        })
+        .catch(() => setProfiles([]));
+      return;
+    }
     fetch(`${API_BASE_URL}/api/profiles`)
       .then((r) => (r.ok ? r.json() : Promise.reject(r.status)))
       .then((data: { profiles: ProfileInfo[]; active: string }) => {
@@ -29,9 +39,13 @@ export function ProfileSwitcher() {
       .catch(() => setProfiles([]));
   }, []);
 
-  if (IS_STATIC || profiles.length < 1) return null;
+  if (profiles.length < (IS_STATIC ? 2 : 1)) return null;
 
   function change(slug: string) {
+    if (IS_STATIC) {
+      window.location.assign(`/${encodeURIComponent(slug)}/`);
+      return;
+    }
     if (slug === "__new") {
       router.push("/profiles/new");
       return;
@@ -49,9 +63,9 @@ export function ProfileSwitcher() {
         {profiles.map((p) => (
           <option key={p.slug} value={p.slug}>{p.name}</option>
         ))}
-        <option value="__new">+ New profile…</option>
+        {!IS_STATIC && <option value="__new">+ New profile…</option>}
       </select>
-      <Link href="/profiles" className="profile-manage focus-ring" aria-label="Manage profiles">⚙</Link>
+      {!IS_STATIC && <Link href="/profiles" className="profile-manage focus-ring" aria-label="Manage profiles">⚙</Link>}
     </div>
   );
 }

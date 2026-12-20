@@ -23,11 +23,35 @@ function Step($what, [scriptblock]$cmd) {
 Push-Location $root
 $chimera = Join-Path $root ".venv\Scripts\chimera.exe"
 if (-not (Test-Path $chimera)) { Write-Error "Chimera is not set up yet. Run scripts\setup.ps1 first."; exit 1 }
-Step "Export snapshot data" { & $chimera export-site --out web/public/export }
+Step "Export snapshot data (every profile)" { & $chimera export-site --all-profiles --out web/public/export }
+$manifest = Get-Content web/public/export/profiles.json -Raw | ConvertFrom-Json
+$slugs = @($manifest.profiles | ForEach-Object { $_.slug })
 Push-Location web
 Step "Install web dependencies" { pnpm install }
-Step "Build static site" { pnpm build:static }
+# One static build per profile, each served under /<slug>/ (a static site cannot switch data client-side).
+$dist = Join-Path $root "web\out-profiles"
+if (Test-Path $dist) { Remove-Item $dist -Recurse -Force }
+New-Item -ItemType Directory $dist | Out-Null
+foreach ($slug in $slugs) {
+  $env:STATIC_EXPORT = "1"; $env:NEXT_PUBLIC_CHIMERA_STATIC = "1"
+  $env:NEXT_PUBLIC_BASE_PATH = "/$slug"; $env:NEXT_PUBLIC_CHIMERA_PROFILE = $slug
+  $env:NEXT_PUBLIC_CHIMERA_DATA_URL = "/export/$slug"; $env:CHIMERA_DATA_URL = "/export/$slug"
+  if (Test-Path out) { Remove-Item out -Recurse -Force }
+  Step "Build static site for profile '$slug'" { pnpm exec next build }
+  $target = Join-Path $dist $slug
+  Copy-Item out $target -Recurse
+  Remove-Item (Join-Path $target "export") -Recurse -Force -ErrorAction SilentlyContinue  # shared copy goes to the site root
+  # Topic artwork is referenced as /art/<id> (not basePath-aware), so keep one copy at the site root too.
+  if (-not (Test-Path (Join-Path $dist "art"))) { Copy-Item (Join-Path $target "art") (Join-Path $dist "art") -Recurse }
+}
+Remove-Item Env:STATIC_EXPORT, Env:NEXT_PUBLIC_CHIMERA_STATIC, Env:NEXT_PUBLIC_BASE_PATH, Env:NEXT_PUBLIC_CHIMERA_PROFILE, Env:NEXT_PUBLIC_CHIMERA_DATA_URL, Env:CHIMERA_DATA_URL
 Pop-Location
+Copy-Item web/public/export (Join-Path $dist "export") -Recurse
+# Root: send visitors to the default profile.
+$def = $manifest.default
+Set-Content (Join-Path $dist "index.html") "<!doctype html><meta charset=utf-8><meta name=robots content=noindex><meta http-equiv=refresh content=`"0;url=/$def/`"><a href=`"/$def/`">Chimera</a>"
+if (Test-Path web/out) { Remove-Item web/out -Recurse -Force }
+Move-Item $dist web/out
 if (-not (Test-Path web/out/index.html)) { Write-Error "web/out was not built."; exit 1 }
 Copy-Item deploy/cloudflare/_headers web/out/_headers -Force
 Step "Deploy to Cloudflare" { npx wrangler deploy --config deploy/cloudflare/wrangler.jsonc }

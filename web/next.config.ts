@@ -2,6 +2,8 @@ import type { NextConfig } from "next";
 
 const isDevelopment = process.env.NODE_ENV === "development";
 const isStatic = process.env.STATIC_EXPORT === "1";
+// Multi-profile static site: one build per profile, each served under /<slug> (see deploy/cloudflare/deploy.ps1).
+const staticBasePath = process.env.NEXT_PUBLIC_BASE_PATH ?? "";
 const apiOrigin = new URL(process.env.NEXT_PUBLIC_CHIMERA_API ?? "http://127.0.0.1:8787").origin;
 const dataOrigin = process.env.NEXT_PUBLIC_CHIMERA_DATA_URL?.startsWith("http") ? new URL(process.env.NEXT_PUBLIC_CHIMERA_DATA_URL).origin : "";
 
@@ -33,7 +35,7 @@ const nextConfig: NextConfig = {
   reactStrictMode: true,
   turbopack: { root: import.meta.dirname },
   poweredByHeader: false,
-  ...(isStatic ? { output: "export" as const, trailingSlash: true, images: { unoptimized: true } } : {}),
+  ...(isStatic ? { output: "export" as const, ...(staticBasePath ? { basePath: staticBasePath } : {}), trailingSlash: true, images: { unoptimized: true } } : {}),
   // `headers()` is not supported by a static export; deploy/cloudflare/_headers carries the same policy there.
   ...(isStatic ? {} : { async headers() { return [{ source: "/:path*", headers: securityHeaders }]; } }),
 };

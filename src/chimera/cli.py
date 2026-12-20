@@ -271,7 +271,21 @@ def cmd_vault(core: Chimera, args) -> int:
 
 def cmd_export_site(core: Chimera, args) -> int:
     out = Path(args.out)
-    say(str(siteexport.write_static(core.db, core.cfg, out, core.llm)))
+    if not args.all_profiles:
+        say(str(siteexport.write_static(core.db, core.cfg, out, core.llm)))
+        return 0
+    # Every profile goes to <out>/<slug>/, plus <out>/profiles.json for the static site's profile switcher.
+    root = core.cfg.root
+    infos = profiles_mod.list_profiles(root)
+    for info in infos:
+        cfg = load_config(args.config, profile=info["slug"])
+        sub = Chimera(cfg, llm=core.llm)
+        say(f"[{info['slug']}] {siteexport.write_static(sub.db, cfg, out / info['slug'], core.llm)}")
+    active = next((p["slug"] for p in infos if p["active"]), infos[0]["slug"])
+    manifest = {"default": active, "profiles": [{k: p[k] for k in ("slug", "name", "description", "accent", "papers", "analyzed", "ideas")} for p in infos]}
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "profiles.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+    say(f"Wrote {len(infos)} profiles + profiles.json to {out}")
     return 0
 
 
@@ -401,7 +415,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("mcp", help="start the MCP server on stdio (for Claude)").set_defaults(fn=cmd_mcp)
 
     s = sub.add_parser("vault", help="write the Obsidian vault"); s.add_argument("--sync", action="store_true", help="pull idea edits from the vault first"); s.set_defaults(fn=cmd_vault)
-    s = sub.add_parser("export-site", help="write a static JSON snapshot for hosting"); s.add_argument("--out", default="web/public/export"); s.set_defaults(fn=cmd_export_site)
+    s = sub.add_parser("export-site", help="write a static JSON snapshot for hosting"); s.add_argument("--out", default="web/public/export"); s.add_argument("--all-profiles", action="store_true", help="export every profile to <out>/<slug>/ and write profiles.json"); s.set_defaults(fn=cmd_export_site)
     s = sub.add_parser("export-taxonomy", help="regenerate web/lib/topic-taxonomy.ts"); s.add_argument("--out", default="web/lib/topic-taxonomy.ts"); s.set_defaults(fn=cmd_export_taxonomy)
     sub.add_parser("retry", help="re-queue papers that failed analysis").set_defaults(fn=cmd_retry)
     sub.add_parser("reembed", help="rebuild vectors after changing the embedding model").set_defaults(fn=cmd_reembed)
