@@ -1,0 +1,31 @@
+# local data, never committed
+data/
+vault/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+.venv/
+__pycache__/
+*.egg-info/
+.pytest_cache/
+.env
+.env.*
+# web
+web/node_modules/
+web/.next/
+web/out/
+web/public/export/
+web/.env.local
+.wrangler/
+.dev.vars
+_to_delete/
+*.tsbuildinfo
+
+# your own profiles (interests, background, data) stay private; only the shipped examples are tracked
+profiles/*
+!profiles/default/
+profiles/default/*
+!profiles/default/*.example.md
+.chimera-profile
+node_modules/
+deploy/cloudflare/wrangler.jsonc

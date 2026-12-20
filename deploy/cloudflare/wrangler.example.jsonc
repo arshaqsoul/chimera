@@ -1,0 +1,11 @@
+{
+  // Static snapshot of the Chimera dashboard, served by a Cloudflare Worker with static assets.
+  "name": "chimera",
+  "compatibility_date": "2026-01-01",
+  "assets": { "directory": "../../web/out", "not_found_handling": "404-page" },
+  // Creates the DNS record and certificate for the subdomain when you deploy (the parent domain must be a zone in your Cloudflare account). CHANGE the pattern below to your own hostname..
+  "routes": [{ "pattern": "chimera.example.com", "custom_domain": true }],
+  // Keep the private snapshot off the public workers.dev address.
+  "workers_dev": false,
+  "preview_urls": false
+}

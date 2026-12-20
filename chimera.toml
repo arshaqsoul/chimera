@@ -1,0 +1,41 @@
+# Chimera configuration. Paths are relative to this file.
+
+[llm]
+provider = "ollama"                  # ollama | openai (LM Studio / llama.cpp server) | fake
+host = "http://localhost:11434"      # LM Studio default: http://localhost:1234
+chat_model = "qwen3:8b"              # any model you have pulled: `ollama list`
+embed_model = "nomic-embed-text"     # `ollama pull nomic-embed-text`
+num_ctx = 16384
+temperature = 0.2
+
+[arxiv]
+lookback_days = 3
+max_results_per_query = 200
+
+[triage]
+deep_per_run = 25
+wildcards_per_run = 5
+rerank = true            # local LLM checks relevance + novelty of the top candidates
+rerank_pool = 100
+min_relevance = 5.5      # raise to be pickier, lower to read more
+community_weight = 0.10  # Hugging Face upvotes / GitHub stars: tie-breaker only
+
+[parser]
+backend = "mineru"      # "mineru" (layout/formula/table aware, runs locally) or "pymupdf" (light, fast)
+tier = "basic"          # flash | basic (~2 GB RAM) | standard / advanced (~8 GB RAM, better tables + formulas)
+ocr_mode = "auto"
+fallback = true         # use pymupdf4llm if MinerU is missing or fails on a paper
+remote = false          # true would upload PDFs to mineru.net; keep false for a private setup
+
+[analysis]
+breakthrough_threshold = 7.0
+second_opinion = true
+
+[collide]
+ideas_per_run = 3
+min_score = 5.0
+cross_section_only = true
+
+[server]
+host = "127.0.0.1"
+port = 8787

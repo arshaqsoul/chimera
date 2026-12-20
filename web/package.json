@@ -1,0 +1,31 @@
+{
+  "name": "chimera-web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "next build",
+    "dev": "next dev",
+    "start": "next start",
+    "typecheck": "tsc --noEmit",
+    "build:static": "cross-env STATIC_EXPORT=1 NEXT_PUBLIC_CHIMERA_STATIC=1 NEXT_PUBLIC_CHIMERA_DATA_URL=/export CHIMERA_DATA_URL=/export next build"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "next": "16.3.0",
+    "react": "19.2.8",
+    "react-dom": "19.2.8"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "4.3.3",
+    "@types/node": "latest",
+    "@types/react": "^19.2.18",
+    "@types/react-dom": "^19.2.4",
+    "postcss": "^8.5.25",
+    "tailwindcss": "4.3.3",
+    "typescript": "7.0.2",
+    "cross-env": "^7.0.3"
+  }
+}
