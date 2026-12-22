@@ -23,6 +23,8 @@ function Step($what, [scriptblock]$cmd) {
 Push-Location $root
 $chimera = Join-Path $root ".venv\Scripts\chimera.exe"
 if (-not (Test-Path $chimera)) { Write-Error "Chimera is not set up yet. Run scripts\setup.ps1 first."; exit 1 }
+# Start clean: files left by earlier exports would be uploaded and count toward Cloudflare's file limit.
+if (Test-Path web/public/export) { Remove-Item web/public/export -Recurse -Force }
 Step "Export snapshot data (every profile)" { & $chimera export-site --all-profiles --out web/public/export }
 $manifest = Get-Content web/public/export/profiles.json -Raw | ConvertFrom-Json
 $slugs = @($manifest.profiles | ForEach-Object { $_.slug })
