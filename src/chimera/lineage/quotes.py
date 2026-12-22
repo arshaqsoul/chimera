@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from typing import Any
+from typing import Any, Callable
 
 from ..parse import main_body, split_references
 
@@ -57,8 +57,8 @@ def _author_year(surname: str, years: list[int]) -> re.Pattern:
     return re.compile(rf"{re.escape(surname)}[^.;\]\)]{{0,20}}(?:et al\.)?[^;\]]{{0,20}}(?:{alt})")
 
 
-def passages_mentioning(markdown: str, cited: dict[str, Any], limit: int = 6) -> list[str]:
-    """Sentences (with one neighbour each side) that cite `cited` by number, author-year or a known short name."""
+def mention_test(markdown: str, cited: dict[str, Any]) -> Callable[[str], bool]:
+    """True for text that itself cites `cited`: by number, author-year or a known short name."""
     refs = split_references(markdown)[1]
     body = main_body(markdown)
     number, entry = _entry(refs, cited["title"])
@@ -73,12 +73,19 @@ def passages_mentioning(markdown: str, cited: dict[str, Any], limit: int = 6) ->
             patterns.append(_author_year(surname, [year]))
         else:
             patterns.append(_author_year(surname, [year - 1, year + 1]))
+    return lambda text: _cites_number(text, numbers) or any(p.search(text) for p in patterns)
+
+
+def passages_mentioning(markdown: str, cited: dict[str, Any], limit: int = 6) -> list[str]:
+    """Sentences (with one neighbour each side) that cite `cited`."""
+    names = mention_test(markdown, cited)
+    body = main_body(markdown)
     out: list[str] = []
     for block in re.split(r"\n\s*\n", body):
         sentences = re.split(r"(?<!et al\.)(?<=[.!?])\s+(?=[A-Z\[])", block.strip())
         covered = -1
         for i, s in enumerate(sentences):
-            if i <= covered or not (_cites_number(s, numbers) or any(p.search(s) for p in patterns)):
+            if i <= covered or not names(s):
                 continue
             out.append(" ".join(sentences[max(i - 1, 0):i + 2]))
             covered = i + 1

@@ -8,7 +8,7 @@ from typing import Any, Callable
 
 from ..db import DB
 from ..llm import LLM, LLMError, chat_json
-from .quotes import passages_mentioning, quote_in
+from .quotes import mention_test, passages_mentioning, quote_in
 
 RELATIONS = ("builds_on", "improves", "replaces", "mentions")
 SCHEMA = {
@@ -21,8 +21,10 @@ SYSTEM = """You decide how a LATER paper relates to an EARLIER paper it cites, u
 builds_on: the later paper's method uses the earlier paper's method as a foundation.
 improves: it takes the earlier method and makes it better on the same job.
 replaces: it proposes something that does away with the earlier method.
-mentions: anything else, including related work, datasets, baselines and background. When unsure, choose mentions.
-`quote`: copy one whole sentence, character for character, from the passages, the one that shows the relation."""
+mentions: anything else, including related work, lists of prior work, datasets, baselines, tools and background. When unsure, choose mentions.
+Comparing against it, or beating its score, is not improves: improves and builds_on need the later METHOD to start from the earlier one.
+`quote`: copy one whole sentence, character for character, from the passages. It must be the sentence that names or cites the EARLIER paper
+and shows the relation, not a neighbouring sentence."""
 
 
 def _meta_list(db: DB, key: str) -> list:
@@ -52,15 +54,16 @@ def judge(db: DB, llm: LLM, seed_aliases: dict[str, list[str]] | None = None, pr
         if not text:
             res["no_text"] += 1
             continue
-        passages = passages_mentioning(text, {"title": earlier["title"], "authors": earlier.get("authors"),
-                                              "year": int((earlier.get("published_at") or "0")[:4]),
-                                              "aliases": (seed_aliases or {}).get(src, [])})
+        cited = {"title": earlier["title"], "authors": earlier.get("authors"), "year": int((earlier.get("published_at") or "0")[:4]),
+                 "aliases": (seed_aliases or {}).get(src, [])}
+        passages = passages_mentioning(text, cited)
         if not passages:
             res["no_mention"] += 1
             continue
         progress(f"[{i}/{len(todo)}] {later['title'][:40]} <- {earlier['title'][:40]}")
         try:
-            out = chat_json(llm, SYSTEM, f"LATER PAPER: {later['title']}\nEARLIER PAPER: {earlier['title']}\n\nPASSAGES FROM THE LATER PAPER:\n"
+            out = chat_json(llm, SYSTEM, f"LATER PAPER: {later['title']}\nITS METHOD: {later.get('mechanism') or ''}\n"
+                                         f"EARLIER PAPER: {earlier['title']}\nITS METHOD: {earlier.get('mechanism') or ''}\n\nPASSAGES FROM THE LATER PAPER:\n"
                                          + "\n---\n".join(passages), SCHEMA, max_tokens=300)
         except LLMError as exc:
             if "Cannot reach" in str(exc):
@@ -71,6 +74,8 @@ def judge(db: DB, llm: LLM, seed_aliases: dict[str, list[str]] | None = None, pr
                 continue
             out = {}
         if out.get("relation") in RELATIONS and any(quote_in(out.get("quote") or "", p) for p in passages):
+            if out["relation"] != "mentions" and not mention_test(text, cited)(out["quote"]):
+                out["relation"] = "mentions"  # a real sentence, but not one about the earlier paper
             with db.tx() as c:
                 c.execute("INSERT OR IGNORE INTO lineage_edges (dst, src, relation, quote) VALUES (?,?,?,?)",
                           (dst, src, out["relation"], out["quote"]))

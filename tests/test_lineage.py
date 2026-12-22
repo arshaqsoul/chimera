@@ -575,3 +575,17 @@ def test_citations_read_from_saved_reference_lists(core, tmp_path):
     paper(core, "new", title="Newer", year=2020, md_path=str(md))
     assert store_local_citations(core.db) == {"citations": 1, "without_list": ["att", "lstm"]}
     assert citation_rows(core) == [("new", "att")]
+
+
+def test_strong_relation_needs_a_quote_that_names_the_earlier_paper(core, tmp_path):
+    neighbour = "This neighbouring sentence is real but says nothing about that older work."
+    pair(core, tmp_path, SENTENCE + " " + neighbour)
+    run_judge(core, {"relation": "builds_on", "quote": neighbour})
+    assert edges(core)[0][2] == "mentions"
+
+
+def test_judge_is_told_what_each_paper_did(core, tmp_path):
+    pair(core, tmp_path)
+    core.db.update_paper("arxiv-1", mechanism="Replaces recurrence with attention.")
+    _, llm = run_judge(core, {"relation": "builds_on", "quote": SENTENCE})
+    assert "Replaces recurrence with attention." in llm.prompts[0]
