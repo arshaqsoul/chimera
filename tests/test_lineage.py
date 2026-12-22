@@ -562,3 +562,16 @@ def test_malformed_judge_answer_is_a_rejection(core, tmp_path):
 
     pair(core, tmp_path)
     assert judge(core.db, Garbled())["rejected"] == 1
+
+
+def test_citations_read_from_saved_reference_lists(core, tmp_path):
+    from chimera.lineage.local_refs import store_local_citations
+    md = tmp_path / "new.md"
+    md.write_text("# T\n\n" + "Body text goes here. " * 30 + "\n\n**References**\n\n[1] A. Vaswani. Attention is all\nyou need. In NeurIPS, 2017.\n\n"
+                  "[2] J. Cheng. Long short-term memory-networks for machine reading. 2016.\n\n[3] X. Y. Long short-term memory for tagging. 2015.\n",
+                  encoding="utf-8")
+    paper(core, "att", title="Attention Is All You Need", year=2017)
+    paper(core, "lstm", title="Long Short-Term Memory", year=1997)
+    paper(core, "new", title="Newer", year=2020, md_path=str(md))
+    assert store_local_citations(core.db) == {"citations": 1, "without_list": ["att", "lstm"]}
+    assert citation_rows(core) == [("new", "att")]

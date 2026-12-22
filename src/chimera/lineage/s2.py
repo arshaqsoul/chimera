@@ -44,7 +44,8 @@ def request(client: httpx.Client, method: str, url: str, *, sleep: Callable[[flo
         sleep(8 * attempt)
 
 
-def fetch_references(db: DB, client: httpx.Client, *, sleep: Callable[[float], None] = time.sleep) -> dict[str, list[dict] | None]:
+def fetch_references(db: DB, client: httpx.Client, *, sleep: Callable[[float], None] = time.sleep,
+                     progress: Callable[[str], None] = lambda m: None) -> dict[str, list[dict] | None]:
     """Reference list of every paper in the database; None when the service has none or the publisher withholds it."""
     papers = db.list_papers()
     out: dict[str, list[dict] | None] = {p["id"]: None for p in papers}
@@ -56,7 +57,8 @@ def fetch_references(db: DB, client: httpx.Client, *, sleep: Callable[[float], N
         try:
             answers = request(client, "POST", f"{API}/batch", sleep=sleep,
                               params={"fields": "externalIds,references.externalIds,references.title"}, json={"ids": [s for _, s in chunk]})
-        except httpx.HTTPError:
+        except httpx.HTTPError as exc:
+            progress(f"Semantic Scholar batch failed: {exc}")
             continue  # these stay listed as unavailable; a rerun asks again
         for (pid, _), answer in zip(chunk, answers):
             out[pid] = (answer or {}).get("references") or None

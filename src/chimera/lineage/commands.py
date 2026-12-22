@@ -6,7 +6,7 @@ import httpx
 from .. import pipeline
 from . import add as add_mod
 from . import concepts as concepts_mod
-from . import expand, graph, judge, s2
+from . import expand, graph, judge, local_refs, s2
 from .seeds import Concept, Seed, load_concepts, load_seeds, paper_id
 
 
@@ -57,8 +57,11 @@ def cmd_lineage(core, args) -> int:
     if args.action == "concepts":
         print(concepts_mod.assign(core.db, core.llm, concepts, seeds, print))
     elif args.action == "cite":
-        with _client() as http:
-            print(s2.store_citations(core.db, s2.fetch_references(core.db, http)))
+        res = local_refs.store_local_citations(core.db)
+        print(f"From saved reference lists: {res['citations']} citations. No list for {len(res['without_list'])} papers.")
+        if args.online:
+            with _client() as http:
+                print(s2.store_citations(core.db, s2.fetch_references(core.db, http, progress=print)))
     elif args.action == "judge":
         print(judge.judge(core.db, core.llm, {paper_id(s): s.aliases for s in seeds}, print, redo=args.redo))
     elif args.action == "review-export":
@@ -85,5 +88,6 @@ def register(sub) -> None:
     s.add_argument("action", choices=["concepts", "cite", "judge", "review-export", "review-import", "expand"])
     s.add_argument("--seeds-only", action="store_true")
     s.add_argument("--sample", type=int)
+    s.add_argument("--online", action="store_true", help="cite: also ask Semantic Scholar (rate-limited without a key)")
     s.add_argument("--redo", action="store_true", help="judge: ask again about arrows nobody has reviewed")
     s.set_defaults(fn=cmd_lineage)
