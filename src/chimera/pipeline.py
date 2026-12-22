@@ -253,6 +253,8 @@ def process_paper(db: DB, llm: LLM, cfg: Config, http: httpx.Client, paper: dict
     markdown: str | None = None
     md_path = None
     try:
+        if not (paper.get("pdf_url") or paper.get("arxiv_id")):
+            raise ValueError("no PDF source")
         pdf = parse_mod.fetch_pdf(http, paper.get("pdf_url") or f"https://arxiv.org/pdf/{paper['arxiv_id']}")
         markdown = parse_mod.pdf_to_markdown(pdf, cfg.parser)
         md_path = parse_mod.save_markdown(cfg.markdown_path, paper["id"], markdown)

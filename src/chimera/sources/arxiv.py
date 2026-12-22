@@ -118,5 +118,17 @@ def harvest(
     return collected
 
 
+def fetch_ids(client: httpx.Client, ids: list[str], *, delay_s: float = 3.0, sleep: Callable[[float], None] = time.sleep) -> list[dict[str, Any]]:
+    """Metadata for specific arXiv ids, 50 per request. Ids arXiv does not know are simply absent."""
+    out: list[dict[str, Any]] = []
+    for i in range(0, len(ids), 50):
+        if i:
+            sleep(delay_s)
+        chunk = ids[i:i + 50]
+        r = _get_with_retry(client, {"id_list": ",".join(chunk), "max_results": len(chunk)}, sleep)
+        out += parse_feed(r.text)
+    return out
+
+
 def lookback_start(days: int, now: datetime | None = None) -> datetime:
     return (now or datetime.now(timezone.utc)) - timedelta(days=days)
