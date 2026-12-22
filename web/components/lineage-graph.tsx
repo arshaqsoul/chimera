@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { COLUMN, LEFT, layout, type LineageData, type LineageEdge } from "../lib/lineage-layout";
-import { API_BASE_URL, IS_STATIC, withProfile } from "../lib/public-storage";
+import { API_BASE_URL, DATA_BASE_URL, IS_STATIC, withProfile } from "../lib/public-storage";
 
 type Selection = { kind: "concept"; id: string } | { kind: "edge"; edge: LineageEdge } | null;
 
@@ -20,8 +20,8 @@ export function LineageGraph() {
   const [saved, setSaved] = useState<string | null>(null);
 
   useEffect(() => {
-    if (IS_STATIC) return;
-    fetch(withProfile(`${API_BASE_URL}/api/lineage`), { cache: "no-store" })
+    const url = IS_STATIC ? `${DATA_BASE_URL}/lineage.json` : withProfile(`${API_BASE_URL}/api/lineage`);
+    fetch(url, { cache: "no-store" })
       .then(async (r) => {
         const body = await r.json();
         if (!r.ok) throw new Error(body.detail ?? r.statusText);
@@ -41,7 +41,6 @@ export function LineageGraph() {
     return { nodes, edges, familyOf, ...placed };
   }, [data, family, showMentions]);
 
-  if (IS_STATIC) return <p className="lineage-note page-shell">The lineage graph is available in the local app.</p>;
   if (error) return <p className="lineage-note page-shell">Could not load the graph: {error}. Is <code>chimera serve</code> running?</p>;
   if (!data || !view) return <p className="lineage-note page-shell">Loading…</p>;
   if (!data.nodes.length) {
@@ -154,7 +153,7 @@ export function LineageGraph() {
           <ol>{history.map((n) => <li key={n.id}>{n.year} · {n.url ? <a href={n.url} target="_blank" rel="noreferrer">{n.title}</a> : n.title}</li>)}</ol>
           <h3>Newest papers and what they leave open</h3>
           {newest.map((n) => <p key={n.id}><strong>{n.title}.</strong> {n.limitations || "No limitations recorded."}</p>)}
-          <button type="button" className="focus-ring" onClick={saveIdea} disabled={!newest.length}>Save as idea</button>
+          {!IS_STATIC && <button type="button" className="focus-ring" onClick={saveIdea} disabled={!newest.length}>Save as idea</button>}
           {saved && <span> {saved}</span>}
         </aside>
       )}

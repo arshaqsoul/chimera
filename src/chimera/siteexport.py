@@ -186,6 +186,9 @@ def export_file(db: DB, cfg: Config, path: str, llm=None) -> Any | None:
         return build_ideas(db)
     if path == "supervisors.json":
         return build_supervisors(db, cfg, llm)
+    if path == "lineage.json":
+        from .lineage import commands, graph  # local import: avoids a cycle
+        return graph.build(db, *commands.load_lists(cfg))
     m = re.fullmatch(r"papers/([^/]+)/summary\.json", path)
     if m:
         return build_paper(db, m.group(1))
@@ -194,14 +197,20 @@ def export_file(db: DB, cfg: Config, path: str, llm=None) -> Any | None:
 
 def write_static(db: DB, cfg: Config, out: Path, llm=None) -> dict[str, int]:
     out.mkdir(parents=True, exist_ok=True)
-    files = ["catalog.json", "homepage.json", "search-index.json", "digests.json", "ideas.json", "supervisors.json"]
+    files = ["catalog.json", "homepage.json", "search-index.json", "digests.json", "ideas.json", "supervisors.json", "lineage.json"]
+    pages: set[str] = set()  # the static site only has pages for catalog papers
     for f in files:
-        (out / f).write_text(json.dumps(export_file(db, cfg, f, llm), ensure_ascii=False), encoding="utf-8")
+        payload = export_file(db, cfg, f, llm)
+        if f == "catalog.json":
+            pages = {p["id"] for p in payload["papers"]}
+        elif f == "search-index.json":
+            payload = {"papers": [p for p in payload["papers"] if p["id"] in pages]}
+        (out / f).write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
     n = 0
-    for r in db.list_papers(columns="id"):
-        payload = build_paper(db, r["id"])
+    for pid in sorted(pages):
+        payload = build_paper(db, pid)
         if payload:
-            d = out / "papers" / r["id"]
+            d = out / "papers" / pid
             d.mkdir(parents=True, exist_ok=True)
             (d / "summary.json").write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
             n += 1
