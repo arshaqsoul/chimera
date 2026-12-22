@@ -149,3 +149,128 @@ def test_process_hand_entry_makes_no_pdf_request(core):
 
     res = pipeline.process(core.db, core.llm, core.cfg, httpx.Client(transport=httpx.MockTransport(handler)))
     assert res["analyzed"] == 1
+
+
+# ---------------------------------------------------------------- Task 3: concepts
+import json
+
+
+class StubLLM:
+    def __init__(self, *replies):
+        self.replies, self.prompts = list(replies), []
+
+    def chat(self, system, user, *, schema=None, max_tokens=None):
+        self.prompts.append(user)
+        reply = self.replies.pop(0) if len(self.replies) > 1 else self.replies[0]
+        return json.dumps(reply)
+
+
+def paper(core, pid, title="T", year=2020, **fields):
+    core.db.upsert_paper({"id": pid, "title": title, "published_at": f"{year}-01-01", "abstract": fields.pop("abstract", "A.")})
+    if fields:
+        core.db.update_paper(pid, **fields)
+
+
+def concept_list():
+    return [seeds_mod.Concept(i, i.upper(), "d", "architecture") for i in ("a", "b", "c", "d", "e", "f")]
+
+
+def concept_rows(core):
+    return [tuple(r) for r in core.db.conn.execute("SELECT paper_id, concept, is_main FROM lineage_concepts ORDER BY is_main DESC, concept")]
+
+
+def test_assign_keeps_only_listed_ids_max_four(core):
+    from chimera.lineage.concepts import assign
+    paper(core, "p1", status="analyzed")
+    llm = StubLLM({"main": "a", "others": ["b", "invented", "c", "d", "e"]})
+    assert assign(core.db, llm, concept_list(), [])["assigned"] == 1
+    assert concept_rows(core) == [("p1", "a", 1), ("p1", "b", 0), ("p1", "c", 0), ("p1", "d", 0)]
+
+
+def test_assign_unlisted_main_is_unmatched(core):
+    from chimera.lineage.concepts import assign
+    paper(core, "p1", status="analyzed")
+    res = assign(core.db, StubLLM({"main": "nope", "others": ["b"]}), concept_list(), [])
+    assert res["unmatched"] == ["p1"] and concept_rows(core) == []
+
+
+def test_seed_concept_wins_as_main_even_unanalysed(core):
+    from chimera.lineage.concepts import assign
+    paper(core, "seed-k", status="indexed")
+    assign(core.db, StubLLM({"main": "a", "others": []}), concept_list(), [seed(key="k", arxiv_id=None, concept="f")])
+    assert concept_rows(core) == [("seed-k", "f", 1)]
+
+
+# ---------------------------------------------------------------- Task 4: citations
+def s2_http(answers, fails=0):
+    state = {"fails": fails}
+
+    def handler(request):
+        if state["fails"]:
+            state["fails"] -= 1
+            return httpx.Response(429)
+        return httpx.Response(200, json=[answers.get(i) for i in json.loads(request.content)["ids"]])
+    return httpx.Client(transport=httpx.MockTransport(handler))
+
+
+def cite(core, answers, fails=0, waits=None):
+    from chimera.lineage import s2
+    refs = s2.fetch_references(core.db, s2_http(answers, fails), sleep=(waits.append if waits is not None else lambda s: None))
+    return s2.store_citations(core.db, refs)
+
+
+def citation_rows(core):
+    return sorted(tuple(r) for r in core.db.conn.execute("SELECT dst, src FROM citations"))
+
+
+def test_references_stored_only_within_set_with_retry_and_rerun(core):
+    core.db.upsert_paper({"id": "arxiv-2", "arxiv_id": "2", "title": "Newer", "published_at": "2020-01-01"})
+    core.db.upsert_paper({"id": "arxiv-1", "arxiv_id": "1", "title": "Older", "published_at": "2018-01-01"})
+    core.db.upsert_paper({"id": "seed-x", "title": "An Old Classic", "published_at": "1990-01-01"})
+    answers = {"ARXIV:2": {"references": [{"externalIds": {"ArXiv": "1"}, "title": "Older"}, {"externalIds": None, "title": "An old classic."},
+                                         {"externalIds": {"ArXiv": "77"}, "title": "Outside"}]},
+               "ARXIV:1": {"references": []}}
+    waits: list[float] = []
+    cite(core, answers, fails=2, waits=waits)
+    cite(core, answers)
+    assert waits == [8, 16] and citation_rows(core) == [("arxiv-2", "arxiv-1"), ("arxiv-2", "seed-x")]
+
+
+def test_withheld_or_missing_listed_not_fatal(core):
+    for i in ("1", "2"):
+        core.db.upsert_paper({"id": f"arxiv-{i}", "arxiv_id": i, "title": f"P{i}", "published_at": "2018-01-01"})
+    res = cite(core, {"ARXIV:2": {"references": None}})
+    assert sorted(res["unavailable"]) == ["arxiv-1", "arxiv-2"] and res["citations"] == 0
+
+
+# ---------------------------------------------------------------- Task 5: quotes
+def test_quote_survives_pdf_noise():
+    from chimera.lineage.quotes import quote_in
+    text = "We build on the Trans-\nformer of **Vaswani** et al., which is e\ufb03cient for long inputs."
+    assert quote_in("We build on the Transformer of Vaswani et al., which is efficient", text)
+
+
+def test_paraphrase_and_short_quote_rejected():
+    from chimera.lineage.quotes import quote_in
+    text = "We build on the Transformer of Vaswani et al."
+    assert not quote_in("Our work extends the Transformer architecture by Vaswani and others", text)
+    assert not quote_in("the Transformer", text)
+
+
+CITED = {"title": "Attention Is All You Need", "authors": ["Ashish Vaswani"], "year": 2017, "aliases": ["Transformer"]}
+
+
+def test_passages_by_number():
+    from chimera.lineage.quotes import passages_mentioning
+    md = ("# Intro\n\nOur model extends the architecture of [3, 7] to images. Other text here.\n\nNothing relevant [17].\n\n"
+          "## References\n\n[7] A. Vaswani. Attention is all you need. 2017.\n")
+    got = passages_mentioning(md, {**CITED, "aliases": []})
+    assert len(got) == 1 and "extends the architecture of [3, 7]" in got[0]
+
+
+def test_passages_by_author_year_and_alias_not_from_reference_list():
+    from chimera.lineage.quotes import passages_mentioning
+    md = ("# Intro\n\nAs shown by Vaswani et al. (2017), attention suffices.\n\nMore.\n\nFiller one. Filler two. "
+          "We replace the Transformer decoder.\n\n## References\n\nVaswani, A. Transformer. Attention is all you need. 2017.\n")
+    got = " ".join(passages_mentioning(md, CITED))
+    assert "Vaswani et al. (2017)" in got and "replace the Transformer" in got and "Vaswani, A." not in got

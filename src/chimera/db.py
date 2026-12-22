@@ -138,6 +138,23 @@ CREATE TABLE IF NOT EXISTS digests (
   PRIMARY KEY (day, kind)
 );
 
+CREATE TABLE IF NOT EXISTS lineage_concepts (
+  paper_id TEXT NOT NULL REFERENCES papers(id) ON DELETE CASCADE,
+  concept TEXT NOT NULL,
+  is_main INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (paper_id, concept)
+);
+-- src is the earlier paper, dst the later one that cites it / builds on it
+CREATE TABLE IF NOT EXISTS citations (dst TEXT NOT NULL, src TEXT NOT NULL, PRIMARY KEY (dst, src));
+CREATE TABLE IF NOT EXISTS lineage_edges (
+  dst TEXT NOT NULL,
+  src TEXT NOT NULL,
+  relation TEXT NOT NULL,                  -- builds_on | improves | replaces | mentions
+  quote TEXT NOT NULL,
+  review TEXT NOT NULL DEFAULT 'model',    -- model | reviewed
+  PRIMARY KEY (dst, src)
+);
+
 CREATE TABLE IF NOT EXISTS runs (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   started_at REAL NOT NULL,
