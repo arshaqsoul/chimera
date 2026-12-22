@@ -42,6 +42,9 @@ def ingest(db: DB, cfg: Config, http: httpx.Client, *, days: int | None = None, 
     since = arxiv_src.lookback_start(days)
     stats = {"arxiv": 0, "wildcard": 0, "hf": 0, "new": 0}
     seen: set[str] = set()
+    if not cfg.arxiv.collect:
+        progress("This profile does not collect new papers (arxiv.collect = false).")
+        return stats
 
     def safely(label: str, fetch) -> list[dict[str, Any]]:
         """One source failing (rate limit, network) must not lose the rest of the run."""

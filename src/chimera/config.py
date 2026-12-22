@@ -69,6 +69,7 @@ class ArxivConfig:
     ])
     terms: list[str] = field(default_factory=list)   # optional: only core-category papers whose abstract has one of these
     use_hf: bool = True                              # Hugging Face Daily Papers (popularity + code links)
+    collect: bool = True                             # False: never harvest new papers (hand-curated profiles)
     lookback_days: int = 3
     max_results_per_query: int = 200
     request_delay_s: float = 3.0  # arXiv asks for one request every 3 seconds
