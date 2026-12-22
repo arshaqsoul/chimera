@@ -29,13 +29,20 @@ def _meta_list(db: DB, key: str) -> list:
     return json.loads(db.get_meta(key, "[]"))
 
 
-def judge(db: DB, llm: LLM, seed_aliases: dict[str, list[str]] | None = None, progress: Callable[[str], None] = lambda m: None) -> dict[str, int]:
+def judge(db: DB, llm: LLM, seed_aliases: dict[str, list[str]] | None = None, progress: Callable[[str], None] = lambda m: None,
+          redo: bool = False) -> dict[str, int]:
+    """`redo` asks again about everything no person has ruled on."""
+    if redo:
+        with db.tx() as c:
+            c.execute("DELETE FROM lineage_edges WHERE review='model'")
+        db.set_meta("lineage_rejected", "[]")
     res = {"edges": 0, "rejected": 0, "no_text": 0, "no_mention": 0}
     done = {(r[0], r[1]) for r in db.conn.execute("SELECT dst, src FROM lineage_edges")}
     rejected = {tuple(x) for x in _meta_list(db, "lineage_rejected")}
+    ruled_out = {tuple(x) for x in _meta_list(db, "lineage_wrong")}
     todo = [(r[0], r[1]) for r in db.conn.execute("SELECT dst, src FROM citations ORDER BY dst, src")]
     for i, (dst, src) in enumerate(todo, 1):
-        if (dst, src) in done | rejected:
+        if (dst, src) in done | rejected | ruled_out:
             continue
         later, earlier = db.get_paper(dst), db.get_paper(src)
         if not later or not earlier:
@@ -59,6 +66,9 @@ def judge(db: DB, llm: LLM, seed_aliases: dict[str, list[str]] | None = None, pr
             if "Cannot reach" in str(exc):
                 progress("LLM server unreachable, stopping; run again to continue.")
                 break
+            if not str(exc).startswith("Model did not return"):  # server trouble, not an answer: ask again next run
+                progress(f"  skipped for now: {exc}")
+                continue
             out = {}
         if out.get("relation") in RELATIONS and any(quote_in(out.get("quote") or "", p) for p in passages):
             with db.tx() as c:
@@ -69,11 +79,14 @@ def judge(db: DB, llm: LLM, seed_aliases: dict[str, list[str]] | None = None, pr
             rejected.add((dst, src))
             db.set_meta("lineage_rejected", json.dumps(sorted(rejected)))
             res["rejected"] += 1
+            progress(f"  no arrow: answer had no usable relation and quote ({dst} <- {src})")
     return res
 
 
 def export_review(db: DB, path: Path, *, seed_ids: set[str] | None = None, sample: int | None = None) -> int:
     """Write arrows nobody has checked yet. Fill each `verdict` with ok, another relation, or wrong."""
+    if path.exists() and any(e.get("verdict") for e in json.loads(path.read_text(encoding="utf-8")).get("edges", [])):
+        raise ValueError(f"{path} has verdicts that were not imported; run review-import first or move the file")
     rows = [dict(r) for r in db.conn.execute("SELECT dst, src, relation, quote FROM lineage_edges WHERE review='model' ORDER BY dst, src")]
     if seed_ids is not None:
         rows = [r for r in rows if r["dst"] in seed_ids and r["src"] in seed_ids]
@@ -88,7 +101,7 @@ def export_review(db: DB, path: Path, *, seed_ids: set[str] | None = None, sampl
 def import_review(db: DB, path: Path) -> dict[str, int]:
     data = json.loads(path.read_text(encoding="utf-8"))
     res = {"reviewed": 0, "wrong": 0}
-    rejected = {tuple(x) for x in _meta_list(db, "lineage_rejected")}
+    ruled_out = {tuple(x) for x in _meta_list(db, "lineage_wrong")}
     for e in data["edges"]:
         verdict, key = e.get("verdict"), (e["dst"], e["src"])
         if verdict not in ("ok", "wrong", *RELATIONS):
@@ -98,11 +111,12 @@ def import_review(db: DB, path: Path) -> dict[str, int]:
         with db.tx() as c:
             if verdict == "wrong":
                 c.execute("DELETE FROM lineage_edges WHERE dst=? AND src=?", key)
-                rejected.add(key)
+                ruled_out.add(key)
             else:
                 c.execute("UPDATE lineage_edges SET relation=?, review='reviewed' WHERE dst=? AND src=?",
                           (e["relation"] if verdict == "ok" else verdict, *key))
-    db.set_meta("lineage_rejected", json.dumps(sorted(rejected)))
+    db.set_meta("lineage_wrong", json.dumps(sorted(ruled_out)))
+    path.replace(path.with_suffix(".imported.json"))
     if data.get("sample"):
         db.set_meta("lineage_error_rate", json.dumps({"checked": res["reviewed"], "wrong": res["wrong"]}))
     return res

@@ -127,6 +127,16 @@ export function LineageGraph() {
         </svg>
       </div>
 
+      {(data.flagged.backwards.length > 0 || data.flagged.unmatched.length > 0) && (
+        <details>
+          <summary>{data.flagged.backwards.length} arrows point back in time · {data.flagged.unmatched.length} papers without a concept</summary>
+          <ul>
+            {data.flagged.backwards.map((b) => <li key={`${b.src}>${b.dst}`}>not drawn: {b.dst} citing the later {b.src}</li>)}
+            {data.flagged.unmatched.map((id) => <li key={id}>no concept: {id}</li>)}
+          </ul>
+        </details>
+      )}
+
       {selected?.kind === "edge" && (
         <aside className="lineage-panel">
           <p className="mono-label">{selected.edge.relation.replace("_", " ")} · {selected.edge.review === "reviewed" ? "reviewed" : "model only"}</p>

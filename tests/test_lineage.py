@@ -415,3 +415,150 @@ def test_collect_candidates_from_references_and_citers(core):
 
     got = collect(core.db, httpx.Client(transport=httpx.MockTransport(handler)), [seed()], sleep=lambda s: None)
     assert [(c["id"], c["concept"], c["links"]) for c in got] == [("1409.0473", "transformer", 1), ("1810.04805", "transformer", 1)]
+
+
+# ---------------------------------------------------------------- review findings
+REAL = ("# Title\n\n" + "Intro sentence about the problem at hand. " * 20 + "\n\nOur model extends the architecture of [2] to long documents.\n\n"
+        "**References**\n\n\n[1] Some Other Author. A different paper. 2016.\n\n\n[2] Ashish Vaswani et al. Attention is all\n\nyou need. 2017.\n")
+
+
+def test_reference_list_survives_cleaning_when_asked_and_numbers_match():
+    from chimera.lineage.quotes import passages_mentioning
+    from chimera.parse import clean_markdown, main_body
+    md = clean_markdown(REAL.replace("**References**", "# References"), keep_references=True)
+    assert len(passages_mentioning(md, {**CITED, "aliases": []})) == 1
+    assert "Some Other Author" not in main_body(md)
+    assert "Some Other Author" not in clean_markdown(REAL.replace("**References**", "# References"))
+
+
+def test_dot_numbered_and_bold_heading_reference_list():
+    from chimera.lineage.quotes import passages_mentioning
+    md = REAL.replace("[1] Some", "1. Some").replace("[2] Ashish", "2. Ashish")
+    assert len(passages_mentioning(md, {**CITED, "aliases": []})) == 1
+
+
+def test_curly_quotes_dashes_and_hyphen_space_still_match():
+    from chimera.lineage.quotes import quote_in
+    text = "We call this \u201cattention\u201d and build the Trans- former on it \u2014 as before."
+    assert quote_in('We call this "attention" and build the Transformer on it - as before', text)
+
+
+def test_author_year_uses_the_year_in_the_reference_entry():
+    from chimera.lineage.quotes import passages_mentioning
+    gpt = {"title": "Improving Language Understanding", "authors": ["Alec Radford"], "year": 2018, "aliases": []}
+    md = "# T\n\nWe follow Radford et al. (2019) for scale.\n\nFiller one. Filler two. Radford et al. (2018) pretrain first."
+    got = " ".join(passages_mentioning(md, gpt))
+    assert "pretrain first" in got and "for scale" not in got
+
+
+def test_server_error_is_not_a_rejection_and_redo_keeps_human_verdicts(core, tmp_path):
+    from chimera.lineage.judge import export_review, import_review, judge
+    from chimera.llm import LLMError
+
+    class Broken:
+        def chat(self, *a, **k):
+            raise LLMError("Ollama returned 500")
+
+    pair(core, tmp_path)
+    assert judge(core.db, Broken())["rejected"] == 0
+    assert run_judge(core, {"relation": "mentions", "quote": "nothing like the text at all, not even close"})[0]["rejected"] == 1
+    judge(core.db, StubLLM({"relation": "builds_on", "quote": SENTENCE}), redo=True)
+    assert edges(core)[0][2] == "builds_on"
+    path = tmp_path / "review.json"
+    export_review(core.db, path)
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["edges"][0]["verdict"] = "wrong"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    import_review(core.db, path)
+    assert judge(core.db, StubLLM({"relation": "builds_on", "quote": SENTENCE}), redo=True)["edges"] == 0
+
+
+def test_review_export_will_not_overwrite_verdicts(core, tmp_path):
+    from chimera.lineage.judge import export_review
+    path = tmp_path / "review.json"
+    path.write_text(json.dumps({"edges": [{"verdict": "ok"}]}), encoding="utf-8")
+    with pytest.raises(ValueError):
+        export_review(core.db, path)
+
+
+def test_cite_keeps_good_batches_when_one_fails_and_lists_empty(core, monkeypatch):
+    from chimera.lineage import s2
+    monkeypatch.setattr(s2, "BATCH", 1)
+    for i in ("1", "2", "3"):
+        core.db.upsert_paper({"id": f"arxiv-{i}", "arxiv_id": i, "title": f"P{i}", "published_at": "2018-01-01"})
+
+    def handler(request):
+        pid = json.loads(request.content)["ids"][0]
+        if pid == "ARXIV:1":
+            return httpx.Response(504)
+        refs = [{"externalIds": {"ArXiv": "1"}}] if pid == "ARXIV:2" else []
+        return httpx.Response(200, json=[{"references": refs}])
+
+    res = s2.store_citations(core.db, s2.fetch_references(core.db, httpx.Client(transport=httpx.MockTransport(handler)), sleep=lambda s: None))
+    assert res["citations"] == 1 and sorted(res["unavailable"]) == ["arxiv-1", "arxiv-3"]
+
+
+def test_one_bad_concept_answer_does_not_stop_the_rest(core):
+    from chimera.lineage.concepts import assign
+
+    class Flaky(StubLLM):
+        def chat(self, system, user, **k):
+            return "not json" if "TITLE: Bad" in user else super().chat(system, user, **k)
+
+    paper(core, "p1", title="Bad", year=2001, status="analyzed")
+    paper(core, "p2", title="Good", year=2002, status="analyzed")
+    assert assign(core.db, Flaky({"main": "a", "others": []}), concept_list(), [])["assigned"] == 1
+
+
+def test_concepts_redone_after_analysis_and_after_seed_edit(core):
+    from chimera.lineage.concepts import assign
+    paper(core, "seed-k", status="indexed")
+    s = seed(key="k", arxiv_id=None, concept="f")
+    assign(core.db, StubLLM({"main": "a", "others": ["b"]}), concept_list(), [s])
+    core.db.update_paper("seed-k", status="analyzed")
+    assign(core.db, StubLLM({"main": "a", "others": ["b"]}), concept_list(), [s])
+    assert concept_rows(core) == [("seed-k", "f", 1), ("seed-k", "b", 0)]
+    s.concept = "c"
+    assign(core.db, StubLLM({"main": "a", "others": ["b"]}), concept_list(), [s])
+    assert concept_rows(core) == [("seed-k", "c", 1), ("seed-k", "b", 0)]
+
+
+def test_abstract_added_later_queues_the_paper(core):
+    add(core, [seed(key="lstm", arxiv_id=None)])
+    add(core, [seed(key="lstm", arxiv_id=None, abstract="Gates.")])
+    p = core.db.get_paper("seed-lstm")
+    assert p["status"] == "selected" and p["abstract"] == "Gates."
+
+
+def test_unknown_concept_and_same_year_reversal_are_flagged(core):
+    with_concept(core, "nov", 2024)
+    with_concept(core, "feb", 2024)
+    with_concept(core, "gone", 2020, concept="removed")
+    core.db.update_paper("nov", published_at="2024-11-01T00:00:00Z")
+    core.db.update_paper("feb", published_at="2024-02-02T00:00:00Z")
+    with core.db.tx() as c:
+        c.execute("INSERT INTO lineage_edges VALUES ('feb','nov','builds_on','q','model')")
+    g = graph_data(core)
+    assert g["edges"] == [] and g["flagged"]["backwards"] == [{"src": "nov", "dst": "feb"}]
+    assert {n["id"] for n in g["nodes"]} == {"nov", "feb"} and "gone" in g["flagged"]["unmatched"]
+
+
+def test_expand_keeps_earlier_keep_marks(tmp_path):
+    from chimera.lineage.expand import load_kept, write_candidates
+    path = tmp_path / "candidates.toml"
+    cands = [{"id": "2001.00001", "title": "T", "year": 2020, "citations": 9, "links": 2, "concept": "a"}]
+    write_candidates(path, cands)
+    path.write_text(path.read_text(encoding="utf-8").replace("keep = false", "keep = true"), encoding="utf-8")
+    write_candidates(path, cands)
+    assert len(load_kept(path)) == 1
+
+
+def test_malformed_judge_answer_is_a_rejection(core, tmp_path):
+    from chimera.lineage.judge import judge
+
+    class Garbled:
+        def chat(self, *a, **k):
+            return "I cannot say"
+
+    pair(core, tmp_path)
+    assert judge(core.db, Garbled())["rejected"] == 1

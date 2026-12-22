@@ -28,8 +28,13 @@ def add_seeds(db: DB, http: httpx.Client, seeds: list[Seed], progress: Callable[
     found = {p["arxiv_id"]: p for p in arxiv_src.fetch_ids(http, [s.arxiv_id for s in wanted], sleep=sleep)} if wanted else {}
     for s in seeds:
         pid = paper_id(s)
-        if db.get_paper(pid):
+        held = db.get_paper(pid)
+        if held:
             res["existing"] += 1
+            if not s.arxiv_id and held["status"] == "indexed":  # text added to the seed after the first run
+                url = s.pdf_url if s.pdf_approved else None
+                if url or s.abstract:
+                    db.update_paper(pid, abstract=s.abstract or held.get("abstract"), pdf_url=url, status="selected", triage_score=10)
             continue
         if s.arxiv_id:
             paper = found.get(s.arxiv_id)

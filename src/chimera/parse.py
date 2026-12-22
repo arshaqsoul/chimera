@@ -61,7 +61,7 @@ def pdf_bytes_to_markdown_mineru(data: bytes, cfg) -> str:
         md = candidates[0].read_text(encoding="utf-8", errors="replace")
     if len(md.strip()) < 200:
         raise RuntimeError("MinerU produced almost no text")
-    return clean_markdown(md)
+    return clean_markdown(md, getattr(cfg, "keep_references", False))
 
 
 def pdf_to_markdown(data: bytes, cfg=None) -> str:
@@ -74,10 +74,10 @@ def pdf_to_markdown(data: bytes, cfg=None) -> str:
             if not getattr(cfg, "fallback", True):
                 raise
             log.warning("MinerU failed (%s); falling back to pymupdf4llm", exc)
-    return pdf_bytes_to_markdown(data)
+    return pdf_bytes_to_markdown(data, getattr(cfg, "keep_references", False))
 
 
-def pdf_bytes_to_markdown(data: bytes) -> str:
+def pdf_bytes_to_markdown(data: bytes, keep_references: bool = False) -> str:
     import pymupdf  # imported lazily so the rest of the package works without it
     import pymupdf4llm
 
@@ -89,23 +89,33 @@ def pdf_bytes_to_markdown(data: bytes) -> str:
             md = pymupdf4llm.to_markdown(doc)
     finally:
         doc.close()
-    return clean_markdown(md)
+    return clean_markdown(md, keep_references)
 
 
-def clean_markdown(md: str) -> str:
+_REF_LINE = re.compile(r"^(?:#{1,4}[ \t]*)?\**[ \t]*(?:\d+\.?[ \t]*)?(?:references|bibliography)[ \t]*\**[ \t]*$", re.IGNORECASE | re.MULTILINE)
+
+
+def split_references(md: str) -> tuple[str, str]:
+    """(text before the reference list, the list itself). The list is empty when no heading is found."""
+    found = [m for m in _REF_LINE.finditer(md) if m.start() > len(md) * 0.3]
+    return (md[: found[-1].start()], md[found[-1].end():]) if found else (md, "")
+
+
+def clean_markdown(md: str, keep_references: bool = False) -> str:
     md = md.replace("\r\n", "\n")
     md = re.sub(r"!\[[^\]]*\]\([^)]*\)", "", md)                # image placeholders
     md = re.sub(r"\n{3,}", "\n\n", md)
     md = re.sub(r"[ \t]+\n", "\n", md)
     # Drop the bibliography, it is noise for summarisation. Keep appendices out of the main pass only.
     ref = _REF_HEADING.search(md)
-    if ref and ref.start() > len(md) * 0.3:
+    if not keep_references and ref and ref.start() > len(md) * 0.3:
         md = md[: ref.start()]
     return md.strip() + "\n"
 
 
 def main_body(md: str) -> str:
-    """The paper without appendices (used for the first summarisation pass)."""
+    """The paper without reference list and appendices (used for the first summarisation pass)."""
+    md = split_references(md)[0]
     m = _APPENDIX_HEADING.search(md)
     if m and m.start() > len(md) * 0.4:
         return md[: m.start()].strip() + "\n"

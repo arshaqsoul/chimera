@@ -60,7 +60,7 @@ def cmd_lineage(core, args) -> int:
         with _client() as http:
             print(s2.store_citations(core.db, s2.fetch_references(core.db, http)))
     elif args.action == "judge":
-        print(judge.judge(core.db, core.llm, {paper_id(s): s.aliases for s in seeds}, print))
+        print(judge.judge(core.db, core.llm, {paper_id(s): s.aliases for s in seeds}, print, redo=args.redo))
     elif args.action == "review-export":
         ids = {paper_id(s) for s in seeds} if args.seeds_only else None
         print(f"{judge.export_review(core.db, review, seed_ids=ids, sample=args.sample)} arrows written to {review}")
@@ -85,4 +85,5 @@ def register(sub) -> None:
     s.add_argument("action", choices=["concepts", "cite", "judge", "review-export", "review-import", "expand"])
     s.add_argument("--seeds-only", action="store_true")
     s.add_argument("--sample", type=int)
+    s.add_argument("--redo", action="store_true", help="judge: ask again about arrows nobody has reviewed")
     s.set_defaults(fn=cmd_lineage)

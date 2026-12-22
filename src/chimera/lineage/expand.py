@@ -54,9 +54,10 @@ def collect(db: DB, client: httpx.Client, seeds: list[Seed], progress: Callable[
 
 
 def write_candidates(path: Path, candidates: list[dict[str, Any]]) -> None:
+    kept = {s.arxiv_id for s in load_kept(path)} if path.exists() else set()
     lines = ["# Set keep = true on the papers to add, then run: chimera add --candidates", ""]
     for c in candidates:
-        lines += ["[[candidate]]", "keep = false", f"arxiv_id = {json.dumps(c['id'])}", f"title = {json.dumps(c['title'], ensure_ascii=False)}",
+        lines += ["[[candidate]]", f"keep = {'true' if c['id'] in kept else 'false'}", f"arxiv_id = {json.dumps(c['id'])}", f"title = {json.dumps(c['title'], ensure_ascii=False)}",
                   f"year = {int(c['year'])}", f"concept = {json.dumps(c['concept'])}",
                   f"# linked to {c['links']} seeds, {c['citations']} citations", ""]
     path.write_text("\n".join(lines), encoding="utf-8")

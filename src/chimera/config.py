@@ -117,6 +117,7 @@ class ParserConfig:
     fallback: bool = True          # fall back to pymupdf4llm if MinerU is missing or fails
     max_pages: int = 0             # 0 = all pages
     remote: bool = False           # True sends the PDF to mineru.net: off by default (privacy)
+    keep_references: bool = False    # keep the reference list in saved text (lineage profiles need it to resolve "[7]")
 
 
 @dataclass

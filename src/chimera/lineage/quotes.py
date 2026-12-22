@@ -5,16 +5,16 @@ import re
 import unicodedata
 from typing import Any
 
-from ..parse import main_body
+from ..parse import main_body, split_references
 
 MIN_QUOTE = 40
-_REF_HEADING = re.compile(r"^#{0,4}\s*\**\s*(references|bibliography)\s*\**\s*$", re.IGNORECASE | re.MULTILINE)
+_PUNCT = str.maketrans({"\u2018": "'", "\u2019": "'", "\u201c": '"', "\u201d": '"', "\u2013": "-", "\u2014": "-"})
 
 
 def normalise(text: str) -> str:
     """Undo PDF noise: ligatures, line-break hyphens, markdown marks, spacing and case."""
-    t = unicodedata.normalize("NFKC", text)
-    t = re.sub(r"-\s*\n\s*", "", t)
+    t = unicodedata.normalize("NFKC", text).translate(_PUNCT)
+    t = re.sub(r"(?<=\w)-\s+(?=[a-z])", "", t)
     t = re.sub(r"[*_#`\-]", "", t)
     return " ".join(t.split()).lower()
 
@@ -24,11 +24,23 @@ def quote_in(quote: str, text: str) -> bool:
     return len(q) >= MIN_QUOTE and q in normalise(text)
 
 
-def _numbers(refs: str, title: str) -> set[int]:
-    """Reference-list numbers whose entry contains the cited title."""
-    key = re.sub(r"[^a-z0-9]", "", normalise(title))
-    parts = re.split(r"(?m)^\s*(?:[-*]\s*)?\[(\d{1,3})\]", refs)
-    return {int(n) for n, entry in zip(parts[1::2], parts[2::2]) if key and key in re.sub(r"[^a-z0-9]", "", normalise(entry))}
+def _key(text: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", normalise(text))
+
+
+def _entry(refs: str, title: str) -> tuple[int | None, str]:
+    """(number, text) of the reference-list entry holding the cited title; number is None for unnumbered lists."""
+    key = _key(title)
+    if not key or not refs:
+        return None, ""
+    parts = re.split(r"(?m)^[ \t]*(?:[-*][ \t]*)?(?:\[(\d{1,3})\]|(\d{1,3})\.(?=[ \t]))", refs)
+    for square, dotted, entry in zip(parts[1::3], parts[2::3], parts[3::3]):
+        if key in _key(entry):
+            return int(square or dotted), entry
+    for block in re.split(r"\n\s*\n", refs):
+        if key in _key(block):
+            return None, block
+    return None, ""
 
 
 def _cites_number(sentence: str, numbers: set[int]) -> bool:
@@ -40,18 +52,27 @@ def _cites_number(sentence: str, numbers: set[int]) -> bool:
     return False
 
 
+def _author_year(surname: str, years: list[int]) -> re.Pattern:
+    alt = "|".join(map(str, years))
+    return re.compile(rf"{re.escape(surname)}[^.;\]\)]{{0,20}}(?:et al\.)?[^;\]]{{0,20}}(?:{alt})")
+
+
 def passages_mentioning(markdown: str, cited: dict[str, Any], limit: int = 6) -> list[str]:
     """Sentences (with one neighbour each side) that cite `cited` by number, author-year or a known short name."""
+    refs = split_references(markdown)[1]
     body = main_body(markdown)
-    heading = _REF_HEADING.search(markdown)
-    if heading:
-        body = body.split(heading.group(0))[0]
-    numbers = _numbers(markdown[heading.end():], cited["title"]) if heading else set()
+    number, entry = _entry(refs, cited["title"])
+    numbers = {number} if number else set()
     patterns = [re.compile(rf"(?<![\w-]){re.escape(a)}(?![\w])") for a in cited.get("aliases") or []]
     if cited.get("authors") and cited.get("year"):
-        surname = cited["authors"][0].split()[-1]
-        years = "|".join(str(cited["year"] + d) for d in (-1, 0, 1))
-        patterns.append(re.compile(rf"{re.escape(surname)}[^.;\]\)]{{0,20}}(?:et al\.)?[^;\]]{{0,20}}(?:{years})"))
+        surname, year = cited["authors"][0].split()[-1], cited["year"]
+        listed = [int(y) for y in re.findall(r"(?<![\d.])((?:19|20)\d\d)(?![\d.])", entry)]
+        if listed:
+            patterns.append(_author_year(surname, [listed[-1]]))  # the citing paper's own year for this work
+        elif _author_year(surname, [year]).search(body):
+            patterns.append(_author_year(surname, [year]))
+        else:
+            patterns.append(_author_year(surname, [year - 1, year + 1]))
     out: list[str] = []
     for block in re.split(r"\n\s*\n", body):
         sentences = re.split(r"(?<!et al\.)(?<=[.!?])\s+(?=[A-Z\[])", block.strip())

@@ -31,8 +31,14 @@ def _s2_id(paper: dict[str, Any]) -> str | None:
 
 def request(client: httpx.Client, method: str, url: str, *, sleep: Callable[[float], None], **kw: Any) -> Any:
     for attempt in range(1, 7):
-        r = client.request(method, url, headers={"User-Agent": USER_AGENT}, **kw)
-        if r.status_code != 429 or attempt == 6:
+        try:
+            r = client.request(method, url, headers={"User-Agent": USER_AGENT}, **kw)
+        except httpx.TransportError:
+            if attempt == 6:
+                raise
+            sleep(8 * attempt)
+            continue
+        if not (r.status_code == 429 or r.status_code >= 500) or attempt == 6:
             r.raise_for_status()
             return r.json()
         sleep(8 * attempt)
@@ -47,10 +53,13 @@ def fetch_references(db: DB, client: httpx.Client, *, sleep: Callable[[float], N
         chunk = known[i:i + BATCH]
         if i:
             sleep(3)
-        answers = request(client, "POST", f"{API}/batch", sleep=sleep,
-                          params={"fields": "externalIds,references.externalIds,references.title"}, json={"ids": [s for _, s in chunk]})
+        try:
+            answers = request(client, "POST", f"{API}/batch", sleep=sleep,
+                              params={"fields": "externalIds,references.externalIds,references.title"}, json={"ids": [s for _, s in chunk]})
+        except httpx.HTTPError:
+            continue  # these stay listed as unavailable; a rerun asks again
         for (pid, _), answer in zip(chunk, answers):
-            out[pid] = (answer or {}).get("references")
+            out[pid] = (answer or {}).get("references") or None
     return out
 
 
