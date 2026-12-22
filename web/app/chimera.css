@@ -144,3 +144,30 @@
 .chip-button.on { background: #111; color: #fff; border-color: #111; }
 .hint { font-size: 0.82rem; opacity: 0.7; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+/* lineage graph */
+.lineage-note { padding-block: 40px; }
+.lineage { padding-block: 16px 48px; display: grid; gap: 18px; }
+.lineage-controls { display: flex; flex-wrap: wrap; gap: 18px; align-items: center; border-top: 1px solid var(--ink); padding-top: 14px; }
+.lineage-controls .mono-label { margin-left: auto; color: var(--muted); }
+.lineage-scroll { overflow: auto; max-height: 75vh; border: 1px solid var(--rule); background: var(--paper); }
+.lineage svg { display: block; }
+.lineage-band { stroke: var(--rule); }
+.lineage-family, .lineage-year { font: 10px "SFMono-Regular", Consolas, monospace; fill: var(--muted); text-transform: uppercase; }
+.lineage-year { text-anchor: middle; }
+.lineage-edge { cursor: pointer; }
+.lineage-line { fill: none; stroke: var(--ink); stroke-width: 1; opacity: .35; }
+.lineage-edge.replaces .lineage-line { stroke: var(--signal); }
+.lineage-edge.improves .lineage-line { stroke: var(--blue); }
+.lineage-edge.mentions .lineage-line { stroke-dasharray: 3 4; opacity: .2; }
+.lineage-hit { fill: none; stroke: transparent; stroke-width: 10; }
+.lineage-edge:hover .lineage-line, .lineage-edge.active .lineage-line { opacity: 1; stroke-width: 2.5; }
+.lineage-node { cursor: pointer; }
+.lineage-node circle { fill: var(--ink); }
+.lineage-node.thin circle { fill: var(--paper); stroke: var(--ink); }
+.lineage-node text { font-size: 10px; fill: var(--ink); paint-order: stroke; stroke: var(--paper); stroke-width: 3px; }
+.lineage .dim { opacity: .15; }
+.lineage-panel { border: 1px solid var(--ink); padding: 20px; display: grid; gap: 10px; }
+.lineage-panel blockquote { margin: 0; border-left: 3px solid var(--signal); padding-left: 14px; }
+.lineage-panel ol { margin: 0; padding-left: 20px; }
+.lineage-panel button { justify-self: start; padding: 8px 14px; border: 1px solid var(--ink); background: var(--ink); color: var(--paper); cursor: pointer; }

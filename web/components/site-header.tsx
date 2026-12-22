@@ -14,6 +14,7 @@ const navigationItems = [
   { href: "/trending", label: "Trending", active: (pathname: string) => pathname === "/trending" },
   { href: "/topics", label: "Topics", active: (pathname: string) => pathname.startsWith("/topics") },
   { href: "/ideas", label: "Collider", active: (pathname: string) => pathname.startsWith("/ideas") },
+  { href: "/lineage", label: "Lineage", active: (pathname: string) => pathname.startsWith("/lineage") },
   { href: "/supervisors", label: "PhD", active: (pathname: string) => pathname.startsWith("/supervisors") },
   { href: "/digests", label: "Digests", active: (pathname: string) => pathname.startsWith("/digests") },
 ] as const;
