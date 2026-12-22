@@ -18,6 +18,7 @@ from .config import load_config
 from .llm import LLMError, OllamaLLM
 from .service import Chimera
 from .taxonomy import SECTIONS, TOPICS
+from .lineage import commands as lineage_commands
 
 
 def say(msg: str) -> None:
@@ -422,6 +423,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     s = sub.add_parser("memory", help="agentic memory"); s.add_argument("action", choices=["add", "list", "search"]); s.add_argument("text", nargs="?", default="")
     s.add_argument("--kind", default=None); s.set_defaults(fn=cmd_memory)
+
+    lineage_commands.register(sub)
 
     s = sub.add_parser("daemon", help="run the daily loop every day"); s.add_argument("--at", default="06:30"); s.set_defaults(fn=cmd_daemon)
     return p

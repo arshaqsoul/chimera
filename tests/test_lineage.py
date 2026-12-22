@@ -274,3 +274,144 @@ def test_passages_by_author_year_and_alias_not_from_reference_list():
           "We replace the Transformer decoder.\n\n## References\n\nVaswani, A. Transformer. Attention is all you need. 2017.\n")
     got = " ".join(passages_mentioning(md, CITED))
     assert "Vaswani et al. (2017)" in got and "replace the Transformer" in got and "Vaswani, A." not in got
+
+
+# ---------------------------------------------------------------- Task 6: arrows
+SENTENCE = "Our model extends the Transformer of Vaswani et al. (2017) to long documents."
+
+
+def pair(core, tmp_path, text=SENTENCE):
+    md = tmp_path / "dst.md"
+    md.write_text(f"# Intro\n\n{text}\n\nUnrelated closing sentence about nothing in particular at all.", encoding="utf-8")
+    paper(core, "arxiv-1", title="Attention Is All You Need", year=2017, authors=["Ashish Vaswani"])
+    paper(core, "arxiv-2", title="Longer", year=2020, md_path=str(md))
+    with core.db.tx() as c:
+        c.execute("INSERT INTO citations VALUES ('arxiv-2','arxiv-1')")
+
+
+def edges(core):
+    return [tuple(r) for r in core.db.conn.execute("SELECT dst, src, relation, review FROM lineage_edges")]
+
+
+def run_judge(core, reply):
+    from chimera.lineage.judge import judge
+    llm = StubLLM(reply)
+    return judge(core.db, llm), llm
+
+
+def test_valid_quote_makes_model_edge(core, tmp_path):
+    pair(core, tmp_path)
+    res, _ = run_judge(core, {"relation": "builds_on", "quote": SENTENCE})
+    assert res["edges"] == 1 and edges(core) == [("arxiv-2", "arxiv-1", "builds_on", "model")]
+
+
+@pytest.mark.parametrize("reply", [
+    {"relation": "builds_on", "quote": "Our model is a direct descendant of that famous architecture."},
+    {"relation": "inspired_by", "quote": SENTENCE},
+    {"relation": "builds_on", "quote": "Unrelated closing sentence about nothing in particular at all."},
+])
+def test_bad_answers_rejected_and_not_asked_again(core, tmp_path, reply):
+    pair(core, tmp_path, SENTENCE + " Filler sentence one here. Filler sentence two here.")
+    res, _ = run_judge(core, reply)
+    assert res["rejected"] == 1 and edges(core) == []
+    _, llm = run_judge(core, reply)
+    assert llm.prompts == []
+
+
+def test_rerun_keeps_reviewed_edges(core, tmp_path):
+    pair(core, tmp_path)
+    run_judge(core, {"relation": "builds_on", "quote": SENTENCE})
+    core.db.conn.execute("UPDATE lineage_edges SET review='reviewed', relation='improves'")
+    _, llm = run_judge(core, {"relation": "replaces", "quote": SENTENCE})
+    assert llm.prompts == [] and edges(core) == [("arxiv-2", "arxiv-1", "improves", "reviewed")]
+
+
+@pytest.mark.parametrize("verdict,expected,wrong", [
+    ("ok", [("arxiv-2", "arxiv-1", "builds_on", "reviewed")], 0),
+    ("mentions", [("arxiv-2", "arxiv-1", "mentions", "reviewed")], 1),
+    ("wrong", [], 1),
+])
+def test_review_round_trip_records_error_rate(core, tmp_path, verdict, expected, wrong):
+    from chimera.lineage.judge import export_review, import_review
+    pair(core, tmp_path)
+    run_judge(core, {"relation": "builds_on", "quote": SENTENCE})
+    path = tmp_path / "review.json"
+    export_review(core.db, path, sample=30)
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["edges"][0]["verdict"] = verdict
+    path.write_text(json.dumps(data), encoding="utf-8")
+    assert import_review(core.db, path) == {"reviewed": 1, "wrong": wrong}
+    assert edges(core) == expected
+    assert json.loads(core.db.get_meta("lineage_error_rate")) == {"checked": 1, "wrong": wrong}
+
+
+# ---------------------------------------------------------------- Task 7: graph
+def graph_data(core):
+    from chimera.lineage.graph import build
+    return build(core.db, concept_list(), [])
+
+
+def with_concept(core, pid, year, concept="a"):
+    paper(core, pid, year=year)
+    with core.db.tx() as c:
+        c.execute("INSERT INTO lineage_concepts VALUES (?,?,1)", (pid, concept))
+
+
+def test_graph_shape_and_backwards_edge_flagged(core):
+    with_concept(core, "old", 2017)
+    with_concept(core, "new", 2020)
+    with core.db.tx() as c:
+        c.execute("INSERT INTO lineage_edges VALUES ('new','old','builds_on','q','model')")
+        c.execute("INSERT INTO lineage_edges VALUES ('old','new','mentions','q','model')")
+    g = graph_data(core)
+    assert set(g) == {"concepts", "nodes", "edges", "error_rate", "flagged"}
+    assert [(n["id"], n["year"], n["concept"], n["from_abstract"]) for n in g["nodes"]] == [("old", 2017, "a", True), ("new", 2020, "a", True)]
+    assert [(e["src"], e["dst"]) for e in g["edges"]] == [("old", "new")]
+    assert g["flagged"]["backwards"] == [{"src": "new", "dst": "old"}]
+
+
+def test_api_lineage_empty_profile(core):
+    from fastapi.testclient import TestClient
+    from chimera.api import create_app
+    g = TestClient(create_app(core)).get("/api/lineage").json()
+    assert g["nodes"] == [] and g["edges"] == [] and g["concepts"] == []
+
+
+# ---------------------------------------------------------------- commands
+@pytest.mark.parametrize("argv", [
+    ["add", "--seeds"], ["add", "1706.03762"], ["add", "--candidates"], ["lineage", "concepts"], ["lineage", "cite"], ["lineage", "judge"],
+    ["lineage", "review-export", "--seeds-only"], ["lineage", "review-export", "--sample", "30"], ["lineage", "review-import"], ["lineage", "expand"],
+])
+def test_commands_parse(argv):
+    from chimera.cli import build_parser
+    assert callable(build_parser().parse_args(argv).fn)
+
+
+# ---------------------------------------------------------------- Task 10: expansion
+def test_rank_orders_by_seed_links_then_citations_and_skips_held():
+    from chimera.lineage.expand import rank
+    links = {"x": {"s1"}, "y": {"s1", "s2"}, "z": {"s1"}, "held": {"s1", "s2", "s3"}}
+    info = {k: {"title": k, "year": 2020, "citations": c} for k, c in {"x": 5, "y": 1, "z": 50, "held": 9}.items()}
+    assert [c["id"] for c in rank(links, info, held={"held"})] == ["y", "z", "x"]
+
+
+def test_candidates_round_trip_only_keep(tmp_path):
+    from chimera.lineage.expand import load_kept, write_candidates
+    path = tmp_path / "candidates.toml"
+    write_candidates(path, [{"id": "2001.00001", "title": 'A "quoted" title', "year": 2020, "citations": 9, "links": 2, "concept": "a"},
+                            {"id": "2001.00002", "title": "Other", "year": 2021, "citations": 1, "links": 1, "concept": "a"}])
+    assert load_kept(path) == []
+    path.write_text(path.read_text(encoding="utf-8").replace("keep = false", "keep = true", 1), encoding="utf-8")
+    assert [(s.arxiv_id, s.title, s.concept) for s in load_kept(path)] == [("2001.00001", 'A "quoted" title', "a")]
+
+
+def test_collect_candidates_from_references_and_citers(core):
+    from chimera.lineage.expand import collect
+
+    def handler(request):
+        key = "citedPaper" if request.url.path.endswith("references") else "citingPaper"
+        aid = "1409.0473" if key == "citedPaper" else "1810.04805"
+        return httpx.Response(200, json={"data": [{key: {"externalIds": {"ArXiv": aid}, "title": aid, "year": 2018, "citationCount": 3}}]})
+
+    got = collect(core.db, httpx.Client(transport=httpx.MockTransport(handler)), [seed()], sleep=lambda s: None)
+    assert [(c["id"], c["concept"], c["links"]) for c in got] == [("1409.0473", "transformer", 1), ("1810.04805", "transformer", 1)]

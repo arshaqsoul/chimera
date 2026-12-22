@@ -15,6 +15,7 @@ from .llm import LLMError
 from . import profiles as profiles_mod
 from .registry import CoreProxy, Registry
 from .service import Chimera
+from .lineage import commands as lineage_commands
 
 
 class IdeaIn(BaseModel):
@@ -150,6 +151,13 @@ def create_app(core: Chimera, registry: Registry | None = None) -> FastAPI:
             raise HTTPException(404, "Unknown profile")
         cache.clear()
         return {"active": registry.active}
+
+    @app.get("/api/lineage", dependencies=[Depends(guard)])
+    def lineage() -> Any:
+        try:
+            return lineage_commands.build_graph(app_core)
+        except ValueError as exc:  # a mistake in concepts.toml or seeds.toml
+            raise HTTPException(422, str(exc))
 
     @app.get("/api/search", dependencies=[Depends(guard)])
     def search(q: str = Query(min_length=1), topic: str | None = None, limit: int = Query(10, le=50), analyzed_only: bool = False) -> Any:
