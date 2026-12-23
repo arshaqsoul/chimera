@@ -28,6 +28,13 @@ if (Test-Path web/public/export) { Remove-Item web/public/export -Recurse -Force
 Step "Export snapshot data (every profile)" { & $chimera export-site --all-profiles --out web/public/export }
 $manifest = Get-Content web/public/export/profiles.json -Raw | ConvertFrom-Json
 $slugs = @($manifest.profiles | ForEach-Object { $_.slug })
+# The paper and search shards are large: hold them outside web/public so each build does not copy them.
+$shards = Join-Path $root "web\.shards"
+if (Test-Path $shards) { Remove-Item $shards -Recurse -Force }
+foreach ($slug in $slugs) {
+  New-Item -ItemType Directory (Join-Path $shards $slug) -Force | Out-Null
+  Move-Item "web/public/export/$slug/p", "web/public/export/$slug/s" (Join-Path $shards $slug)
+}
 Push-Location web
 Step "Install web dependencies" { pnpm install }
 # One static build per profile, each served under /<slug>/ (a static site cannot switch data client-side).
@@ -49,6 +56,8 @@ foreach ($slug in $slugs) {
 Remove-Item Env:STATIC_EXPORT, Env:NEXT_PUBLIC_CHIMERA_STATIC, Env:NEXT_PUBLIC_BASE_PATH, Env:NEXT_PUBLIC_CHIMERA_PROFILE, Env:NEXT_PUBLIC_CHIMERA_DATA_URL, Env:CHIMERA_DATA_URL
 Pop-Location
 Copy-Item web/public/export (Join-Path $dist "export") -Recurse
+foreach ($slug in $slugs) { Move-Item (Join-Path $shards "$slug\*") (Join-Path $dist "export\$slug") }
+Remove-Item $shards -Recurse -Force
 # Root: send visitors to the default profile.
 $def = $manifest.default
 Set-Content (Join-Path $dist "index.html") "<!doctype html><meta charset=utf-8><meta name=robots content=noindex><meta http-equiv=refresh content=`"0;url=/$def/`"><a href=`"/$def/`">Chimera</a>"
@@ -56,5 +65,6 @@ if (Test-Path web/out) { Remove-Item web/out -Recurse -Force }
 Move-Item $dist web/out
 if (-not (Test-Path web/out/index.html)) { Write-Error "web/out was not built."; exit 1 }
 Copy-Item deploy/cloudflare/_headers web/out/_headers -Force
+Step "Check Cloudflare free limits" { & $chimera check-site web/out }
 Step "Deploy to Cloudflare" { npx wrangler deploy --config deploy/cloudflare/wrangler.jsonc }
 Pop-Location

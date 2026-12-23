@@ -11,7 +11,7 @@ from pathlib import Path
 
 import httpx
 
-from . import __version__, digest as digest_mod, pipeline, siteexport, vault
+from . import __version__, digest as digest_mod, pipeline, siteexport, snapshot, vault
 from .collide import run_collisions
 from . import profiles as profiles_mod
 from .config import load_config
@@ -278,16 +278,27 @@ def cmd_export_site(core: Chimera, args) -> int:
     # Every profile goes to <out>/<slug>/, plus <out>/profiles.json for the static site's profile switcher.
     root = core.cfg.root
     infos = profiles_mod.list_profiles(root)
+    budget = snapshot.shard_budget({p["slug"]: p["papers"] for p in infos})
     for info in infos:
         cfg = load_config(args.config, profile=info["slug"])
         sub = Chimera(cfg, llm=core.llm)
-        say(f"[{info['slug']}] {siteexport.write_static(sub.db, cfg, out / info['slug'], core.llm)}")
+        paper_shards, search_shards = budget[info["slug"]]
+        say(f"[{info['slug']}] {siteexport.write_static(sub.db, cfg, out / info['slug'], core.llm, paper_shards=paper_shards, search_shards=search_shards)}")
     active = next((p["slug"] for p in infos if p["active"]), infos[0]["slug"])
     manifest = {"default": active, "profiles": [{k: p[k] for k in ("slug", "name", "description", "accent", "papers", "analyzed", "ideas")} for p in infos]}
     out.mkdir(parents=True, exist_ok=True)
     (out / "profiles.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
     say(f"Wrote {len(infos)} profiles + profiles.json to {out}")
     return 0
+
+
+def cmd_check_site(core: Chimera, args) -> int:
+    problems = snapshot.check_site(Path(args.dir))
+    for problem in problems[:20]:
+        say(problem)
+    if not problems:
+        say(f"{args.dir} fits Cloudflare's free limits.")
+    return 1 if problems else 0
 
 
 def cmd_export_taxonomy(core: Chimera, args) -> int:
@@ -417,6 +428,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     s = sub.add_parser("vault", help="write the Obsidian vault"); s.add_argument("--sync", action="store_true", help="pull idea edits from the vault first"); s.set_defaults(fn=cmd_vault)
     s = sub.add_parser("export-site", help="write a static JSON snapshot for hosting"); s.add_argument("--out", default="web/public/export"); s.add_argument("--all-profiles", action="store_true", help="export every profile to <out>/<slug>/ and write profiles.json"); s.set_defaults(fn=cmd_export_site)
+    s = sub.add_parser("check-site", help="fail if a built site would exceed Cloudflare's free limits"); s.add_argument("dir"); s.set_defaults(fn=cmd_check_site)
     s = sub.add_parser("export-taxonomy", help="regenerate web/lib/topic-taxonomy.ts"); s.add_argument("--out", default="web/lib/topic-taxonomy.ts"); s.set_defaults(fn=cmd_export_taxonomy)
     sub.add_parser("retry", help="re-queue papers that failed analysis").set_defaults(fn=cmd_retry)
     sub.add_parser("reembed", help="rebuild vectors after changing the embedding model").set_defaults(fn=cmd_reembed)

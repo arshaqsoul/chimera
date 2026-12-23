@@ -71,7 +71,9 @@ export function paperPublicSlug(paper: Pick<SluggablePaper, "title" | "slug">) {
 }
 
 export function paperHref(paper: Pick<SluggablePaper, "title" | "slug">) {
-  return `/papers/${paperPublicSlug(paper)}`;
+  const slug = paperPublicSlug(paper);
+  // The hosted snapshot serves every paper from one page; see src/chimera/snapshot.py.
+  return process.env.NEXT_PUBLIC_CHIMERA_STATIC === "1" ? `/paper/?id=${slug}` : `/papers/${slug}`;
 }
 
 function validStoredSlug(slug: string | undefined) {

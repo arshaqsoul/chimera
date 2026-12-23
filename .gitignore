@@ -29,3 +29,4 @@ profiles/default/*
 .chimera-profile
 node_modules/
 deploy/cloudflare/wrangler.jsonc
+web/.shards/

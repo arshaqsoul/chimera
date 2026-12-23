@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-from datetime import date
 
 import httpx
 import pytest
@@ -601,13 +600,3 @@ def test_static_snapshot_includes_the_lineage_graph(core, tmp_path):
     got = json.loads((tmp_path / "out" / "lineage.json").read_text(encoding="utf-8"))
     assert got == siteexport.export_file(core.db, core.cfg, "lineage.json")
     assert {"concepts", "nodes", "edges", "error_rate", "flagged"} <= set(got)
-
-
-def test_static_snapshot_skips_papers_that_get_no_page(core, tmp_path):
-    from chimera import siteexport
-    for pid, when in (("arxiv-old", "2001-01-01"), ("arxiv-new", date.today().isoformat())):
-        core.db.upsert_paper({"id": pid, "title": pid, "published_at": when, "status": "indexed"})
-    siteexport.write_static(core.db, core.cfg, tmp_path / "out")
-    search = json.loads((tmp_path / "out" / "search-index.json").read_text(encoding="utf-8"))
-    assert [p["id"] for p in search["papers"]] == ["arxiv-new"]
-    assert sorted(d.name for d in (tmp_path / "out" / "papers").iterdir()) == ["arxiv-new"]

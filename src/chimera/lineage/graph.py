@@ -19,7 +19,7 @@ def build(db: DB, concepts: list[Concept], seeds: list[Seed]) -> dict[str, Any]:
             others.setdefault(r["paper_id"], []).append(r["concept"])
     known = {c.id for c in concepts}
     nodes, dated, unknown = [], {}, []
-    for p in db.list_papers():
+    for p in db.list_papers(where="id IN (SELECT paper_id FROM lineage_concepts WHERE is_main=1)"):
         pid = p["id"]
         if pid not in main:
             continue

@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 import type { Idea } from "../lib/papers";
 import { API_BASE_URL, BROWSER_IDEAS_URL, IS_STATIC, withProfile } from "../lib/public-storage";
 import { MiniMarkdown } from "./mini-markdown";
+import { paperHref } from "../lib/paper-url";
 
 const STATUSES = ["new", "exploring", "promising", "parked", "dropped", "built"] as const;
 
@@ -117,7 +118,7 @@ export function IdeasBoard({ initial }: { initial: Idea[] }) {
 
             {idea.papers.length > 0 ? (
               <ul className="idea-sources" aria-label="Built from">
-                {idea.papers.map((paper) => <li key={paper.id}><Link href={`/papers/${paper.slug}`}>{paper.title}</Link></li>)}
+                {idea.papers.map((paper) => <li key={paper.id}><Link href={paperHref(paper)}>{paper.title}</Link></li>)}
               </ul>
             ) : null}
 

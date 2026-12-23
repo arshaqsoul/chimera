@@ -3,7 +3,8 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { SEARCH_INDEX_URL, withProfile } from "../lib/public-storage";
+import { DATA_BASE_URL, IS_STATIC, SEARCH_INDEX_URL, withProfile } from "../lib/public-storage";
+import { searchShards } from "../lib/shards";
 import { paperHref } from "../lib/paper-url";
 import { SearchIcon } from "./icons";
 
@@ -29,7 +30,7 @@ export function PaperSearch({ open, onClose }: { open: boolean; onClose: () => v
   const dialogRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (!open || papers.length > 0) return;
+    if (IS_STATIC || !open || papers.length > 0) return;
     let active = true;
     setLoadFailed(false);
     fetch(withProfile(SEARCH_INDEX_URL))
@@ -81,9 +82,27 @@ export function PaperSearch({ open, onClose }: { open: boolean; onClose: () => v
     };
   }, [open, onClose]);
 
+  // The hosted snapshot searches its word shards; the local app filters the whole index.
+  useEffect(() => {
+    if (!IS_STATIC || !open || query.trim().length < 2) return;
+    let active = true;
+    setLoadFailed(false);
+    const timer = window.setTimeout(() => {
+      searchShards(DATA_BASE_URL, query)
+        .then((found) => {
+          if (active) setPapers(found.map(([slug, title, lab, authors, topics]) => ({
+            id: slug, slug, title, lab: lab || null, authors: authors.split(", "), topics: topics.split(" "), publishedAt: "",
+          })));
+        })
+        .catch(() => { if (active) setLoadFailed(true); });
+    }, 200);
+    return () => { active = false; window.clearTimeout(timer); };
+  }, [open, query]);
+
   const results = useMemo(() => {
     const normalized = query.trim().toLowerCase();
     if (normalized.length < 2) return [];
+    if (IS_STATIC) return papers.slice(0, 7);
     return papers
       .filter((paper) => {
         const searchable = [paper.title, paper.lab ?? "", ...paper.authors, ...paper.topics]

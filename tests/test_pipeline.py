@@ -152,9 +152,13 @@ def test_site_export(loaded, tmp_path):
     cat = json.loads((out / "catalog.json").read_text())
     slugs = [p["slug"] for p in cat["papers"]]
     assert len(set(slugs)) == len(slugs) and "ternary-quantization-for-on-device-language-models" in slugs
-    detail = json.loads((out / "papers" / "arxiv-2612.00001" / "summary.json").read_text())
+    import gzip
+
+    from chimera import snapshot
+    n = json.loads((out / "shards.json").read_text())["papers"]
+    slug = next(p["slug"] for p in cat["papers"] if p["id"] == "arxiv-2612.00001")
+    detail = json.loads(gzip.decompress((out / "p" / f"{snapshot.fnv1a(slug) % n}.json.gz").read_bytes()))[slug]
     assert detail["paper"]["problem"] and detail["relatedPapers"]
-    assert json.loads((out / "search-index.json").read_text())["papers"]
 
 
 def test_mineru_backend_and_fallback(tmp_path, monkeypatch):

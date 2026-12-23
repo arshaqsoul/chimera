@@ -54,12 +54,16 @@ def listing(p: dict[str, Any], slug: str) -> dict[str, Any]:
     }
 
 
+_LIST_COLUMNS = ("id,title,authors,abstract,published_at,landing_url,topics,primary_topic,upvotes,summary,org,github_repo,"
+                 "github_stars,breakthrough_score,why,status,is_wildcard,concepts,key_points")
+
+
 def _all_rows(db: DB) -> list[dict[str, Any]]:
-    return db.list_papers(
-        columns="id,title,authors,abstract,published_at,landing_url,topics,primary_topic,upvotes,summary,org,github_repo,github_stars,"
-                "breakthrough_score,why,status,is_wildcard,concepts,key_points",
-        order="published_at DESC",
-    )
+    return db.list_papers(columns=_LIST_COLUMNS, order="published_at DESC")
+
+
+def build_catalog_header() -> dict[str, Any]:
+    return {"schemaVersion": SCHEMA_VERSION, "generatedAt": datetime.now(timezone.utc).isoformat()}
 
 
 def build_catalog(db: DB) -> dict[str, Any]:
@@ -67,18 +71,20 @@ def build_catalog(db: DB) -> dict[str, Any]:
     slugs = _slug_map(rows)
     cutoff = (date.today() - timedelta(days=21)).isoformat()
     keep = [r for r in rows if r["status"] == "analyzed" or (r["published_at"] or "")[:10] >= cutoff]
-    return {"schemaVersion": SCHEMA_VERSION, "generatedAt": datetime.now(timezone.utc).isoformat(),
-            "papers": [listing(r, slugs[r["id"]]) for r in keep]}
+    return {**build_catalog_header(), "papers": [listing(r, slugs[r["id"]]) for r in keep]}
 
 
-def build_homepage(db: DB, cfg: Config) -> dict[str, Any]:
-    rows = _all_rows(db)
-    slugs = _slug_map(rows)
+def build_homepage(db: DB, cfg: Config, slug=None) -> dict[str, Any]:
+    two_weeks = (date.today() - timedelta(days=14)).isoformat()
+    rows = db.list_papers(columns=_LIST_COLUMNS, where="status='analyzed' OR (upvotes>0 AND substr(published_at,1,10)>=?)",
+                          params=(two_weeks,))
+    if slug is None:
+        slugs = _slug_map(db.list_papers(columns="id,title"))
+        slug = lambda r: slugs[r["id"]]
     analyzed = [r for r in rows if r["status"] == "analyzed"]
     month_ago = (date.today() - timedelta(days=30)).isoformat()
     recent = [r for r in analyzed if (r["published_at"] or "")[:10] >= month_ago] or analyzed
     breakthroughs = sorted(recent, key=lambda r: -(r["breakthrough_score"] or 0))[:12]
-    two_weeks = (date.today() - timedelta(days=14)).isoformat()
     trending = sorted([r for r in rows if (r["published_at"] or "")[:10] >= two_weeks and (r["upvotes"] or 0) > 0], key=lambda r: -(r["upvotes"] or 0))[:10]
     newest = analyzed[:12]
     section_counts = {s.slug: 0 for s in SECTIONS}
@@ -95,12 +101,12 @@ def build_homepage(db: DB, cfg: Config) -> dict[str, Any]:
     return {
         "schemaVersion": SCHEMA_VERSION, "generatedAt": datetime.now(timezone.utc).isoformat(),
         "profile": {"slug": cfg.profile.slug, "name": cfg.profile.name, "description": cfg.profile.description, "accent": cfg.profile.accent},
-        "breakthroughs": [listing(r, slugs[r["id"]]) for r in breakthroughs],
-        "trending": [listing(r, slugs[r["id"]]) for r in trending],
-        "newest": [listing(r, slugs[r["id"]]) for r in newest],
+        "breakthroughs": [listing(r, slug(r)) for r in breakthroughs],
+        "trending": [listing(r, slug(r)) for r in trending],
+        "newest": [listing(r, slug(r)) for r in newest],
         "sectionCounts": section_counts, "topicCounts": topic_counts, "monthCounts": month_counts,
         "stats": {
-            "papers": len(rows), "analyzed": len(analyzed), "breakthroughs": sum(1 for r in analyzed if (r["breakthrough_score"] or 0) >= threshold),
+            "papers": db.count_papers(), "analyzed": len(analyzed), "breakthroughs": sum(1 for r in analyzed if (r["breakthrough_score"] or 0) >= threshold),
             "ideas": len(db.list_ideas(limit=100000)), "threshold": threshold,
         },
         "latestDigest": ({"day": latest[0]["day"], "kind": latest[0]["kind"], "headline": (latest[0]["data"] or {}).get("headline")} if latest else None),
@@ -114,20 +120,24 @@ def build_search_index(db: DB) -> dict[str, Any]:
                         "topics": r["topics"] or [], "publishedAt": r["published_at"] or ""} for r in rows]}
 
 
-def build_paper(db: DB, paper_id: str) -> dict[str, Any] | None:
-    from .service import Chimera  # local import: avoids a cycle
-    p = db.get_paper(paper_id)
-    if not p:
-        return None
-    slugs = _slug_map(db.list_papers(columns="id,title"))
-    paper = {
-        **listing(p, slugs[p["id"]]),
+def paper_fields(p: dict[str, Any], slug: str) -> dict[str, Any]:
+    return {
+        **listing(p, slug),
         "arxivId": p.get("arxiv_id"), "abstract": p.get("abstract"), "pdfUrl": p.get("pdf_url"), "pageCount": None,
         "categories": p.get("categories") or [], "summary": _summary_markdown(p), "projectPage": p.get("project_page"), "doi": None,
         "license": p.get("license"),
         "problem": p.get("problem"), "problem_evidence": p.get("problem_evidence"), "triage_kind": p.get("triage_kind"), "mechanism": p.get("mechanism"), "limitations": p.get("limitations"), "critique": p.get("critique"),
         "scores": p.get("scores") or {}, "status": p.get("status"),
     }
+
+
+def build_paper(db: DB, paper_id: str) -> dict[str, Any] | None:
+    from .service import Chimera  # local import: avoids a cycle
+    p = db.get_paper(paper_id)
+    if not p:
+        return None
+    slugs = _slug_map(db.list_papers(columns="id,title"))
+    paper = paper_fields(p, slugs[p["id"]])
     related_rows: list[dict[str, Any]] = []
     from .db import from_blob
     emb = from_blob(db.conn.execute("SELECT emb_abstract FROM papers WHERE id=?", (paper_id,)).fetchone()["emb_abstract"])
@@ -156,15 +166,17 @@ def build_supervisors(db: DB, cfg: Config, llm=None) -> dict[str, Any]:
             "supervisors": ranked, "pitches": scout.list_pitches(db)}
 
 
-def build_ideas(db: DB) -> dict[str, Any]:
-    slugs = _slug_map(db.list_papers(columns="id,title"))
+def build_ideas(db: DB, slug=None) -> dict[str, Any]:
+    if slug is None:
+        slugs = _slug_map(db.list_papers(columns="id,title"))
+        slug = lambda r: slugs[r["id"]]
     items = []
     for i in db.list_ideas(limit=1000):
         papers = []
         for pid in i["paper_ids"] or []:
             p = db.get_paper(pid)
             if p:
-                papers.append({"id": pid, "slug": slugs.get(pid, pid), "title": p["title"], "topic": p.get("primary_topic")})
+                papers.append({"id": pid, "slug": slug(p), "title": p["title"], "topic": p.get("primary_topic")})
         items.append({"id": i["id"], "title": i["title"], "kind": i["kind"], "body": i["body"], "data": i["data"], "tags": i["tags"],
                       "status": i["status"], "rating": i["rating"], "notes": i["notes"], "createdAt": i["created_at"],
                       "updatedAt": i["updated_at"], "papers": papers})
@@ -195,23 +207,6 @@ def export_file(db: DB, cfg: Config, path: str, llm=None) -> Any | None:
     return None
 
 
-def write_static(db: DB, cfg: Config, out: Path, llm=None) -> dict[str, int]:
-    out.mkdir(parents=True, exist_ok=True)
-    files = ["catalog.json", "homepage.json", "search-index.json", "digests.json", "ideas.json", "supervisors.json", "lineage.json"]
-    pages: set[str] = set()  # the static site only has pages for catalog papers
-    for f in files:
-        payload = export_file(db, cfg, f, llm)
-        if f == "catalog.json":
-            pages = {p["id"] for p in payload["papers"]}
-        elif f == "search-index.json":
-            payload = {"papers": [p for p in payload["papers"] if p["id"] in pages]}
-        (out / f).write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
-    n = 0
-    for pid in sorted(pages):
-        payload = build_paper(db, pid)
-        if payload:
-            d = out / "papers" / pid
-            d.mkdir(parents=True, exist_ok=True)
-            (d / "summary.json").write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
-            n += 1
-    return {"files": len(files) + n, "papers": n}
+def write_static(db: DB, cfg: Config, out: Path, llm=None, **shards) -> dict[str, int]:
+    from . import snapshot  # local import: avoids a cycle
+    return snapshot.write_static(db, cfg, out, llm, **shards)
